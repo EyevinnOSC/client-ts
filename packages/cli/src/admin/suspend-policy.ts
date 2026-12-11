@@ -1,4 +1,4 @@
-import type { TenantPlan } from './money';
+import type { DeletionNoticeMarker, TenantPlan } from './money';
 
 export const TOKEN_SUSPEND_THRESHOLD = -200;
 
@@ -18,4 +18,101 @@ export function isSuspendableByTokenBalance(plan?: TenantPlan): boolean {
   if (plan.planType === FREE_PLAN) return true;
   if (!PAID_SELF_SERVICE_PLANS.includes(plan.planType)) return false;
   return !plan.managedTenant && !plan.subWorkspaceBillingException;
+}
+
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Paid deletion floor. Mirror of osaas-cron
+ * `src/server/mail/tokenSuspendPolicy.ts`: the two copies change together, by
+ * hand, in the same release.
+ */
+/** What the Terms promise: no deletion earlier than 30 days after the first notice. */
+export const DELETION_NOTICE_PERIOD_DAYS = 30;
+/** What the Terms promise: the final warning precedes deletion by 48 hours. */
+export const FINAL_WARNING_PROMISE_HOURS = 48;
+/** A final warning is valid for this long after the time it states. */
+export const FINAL_WARNING_VALID_DAYS = 7;
+
+/** A paid self-service workspace: suspendable and not on the FREE plan. */
+export function isPausablePaidPlan(plan?: TenantPlan): boolean {
+  return (
+    !!plan && plan.planType !== FREE_PLAN && isSuspendableByTokenBalance(plan)
+  );
+}
+
+export type DeletionGateReason =
+  | 'no-notice'
+  | 'before-30-days'
+  | 'no-final-warning'
+  | 'final-warning-younger-than-48h'
+  | 'before-stated-time'
+  | 'final-warning-expired';
+
+export type DeletionGate =
+  | { due: true }
+  | {
+      due: false;
+      reason: DeletionGateReason;
+      /** Earliest time the gate could open, when it can be told. */
+      earliestDueAt?: Date;
+    };
+
+function parse(value?: string): Date | undefined {
+  if (!value) return undefined;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+/**
+ * Whether the sweep may delete a paid self-service workspace now. All must hold:
+ *  - the first notice marker exists and is at least 30 days old;
+ *  - a final warning for the same notice exists (sent at or after the notice)
+ *    and is older than 48 hours;
+ *  - now >= the deletion time the final warning states, and
+ *    now <= that time + 7 days (a stale warning needs a new one).
+ * A missing or unparsable value fails closed. A marker that was cleared (balance
+ * above zero) has no fields, so it is "no-notice".
+ */
+export function evaluateDeletionGate(
+  marker: DeletionNoticeMarker | undefined,
+  now: Date
+): DeletionGate {
+  const noticeAt = parse(marker?.deletionNoticeSentAt);
+  if (!noticeAt) return { due: false, reason: 'no-notice' };
+  const floor = new Date(
+    noticeAt.getTime() + DELETION_NOTICE_PERIOD_DAYS * DAY_MS
+  );
+  if (now.getTime() < floor.getTime()) {
+    return { due: false, reason: 'before-30-days', earliestDueAt: floor };
+  }
+  const warnedAt = parse(marker?.finalWarningSentAt);
+  const statedAt = parse(marker?.finalWarningDeletionAt);
+  if (!warnedAt || !statedAt || warnedAt.getTime() < noticeAt.getTime()) {
+    return { due: false, reason: 'no-final-warning' };
+  }
+  const warningMature = new Date(
+    warnedAt.getTime() + FINAL_WARNING_PROMISE_HOURS * HOUR_MS
+  );
+  if (now.getTime() <= warningMature.getTime()) {
+    return {
+      due: false,
+      reason: 'final-warning-younger-than-48h',
+      earliestDueAt: new Date(
+        Math.max(warningMature.getTime(), statedAt.getTime())
+      )
+    };
+  }
+  if (now.getTime() < statedAt.getTime()) {
+    return {
+      due: false,
+      reason: 'before-stated-time',
+      earliestDueAt: statedAt
+    };
+  }
+  if (now.getTime() > statedAt.getTime() + FINAL_WARNING_VALID_DAYS * DAY_MS) {
+    return { due: false, reason: 'final-warning-expired' };
+  }
+  return { due: true };
 }

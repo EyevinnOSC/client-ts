@@ -50,3 +50,40 @@ export async function getTenantPlanMap(environment: string) {
   }
   return tenantPlanMap;
 }
+
+/**
+ * Marker of the paid token-balance floor, kept in the money-manager tenant
+ * plan. ISO 8601 strings, each absent when unset. Tenants without any marker
+ * are not listed by the route.
+ */
+export type DeletionNoticeMarker = {
+  tenantId: string;
+  deletionNoticeSentAt?: string;
+  finalWarningSentAt?: string;
+  finalWarningDeletionAt?: string;
+};
+
+/**
+ * Read all deletion-notice markers (GET /deletion-notices, platform API key).
+ * A failed read throws: callers must treat that as "unknown", never as an
+ * empty list.
+ */
+export async function getDeletionNoticeMap(environment: string) {
+  const moneyManagerUrl = `https://money.svc.${environment}.osaas.io`;
+
+  const markers = await createFetch<DeletionNoticeMarker[]>(
+    new URL('/deletion-notices', moneyManagerUrl),
+    {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+        Authorization: `Bearer ${apiKey()}`
+      }
+    }
+  );
+  const markerMap: Record<string, DeletionNoticeMarker> = {};
+  for (const marker of markers) {
+    markerMap[marker.tenantId] = marker;
+  }
+  return markerMap;
+}

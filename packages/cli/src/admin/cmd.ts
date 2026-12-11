@@ -30,8 +30,15 @@ import {
   listSubscriptionsForTenant,
   removeSubscriptionForTenant
 } from './subscription';
-import { getTenantPlanMap, getTenantTokenCounts } from './money';
 import {
+  DeletionNoticeMarker,
+  getDeletionNoticeMap,
+  getTenantPlanMap,
+  getTenantTokenCounts
+} from './money';
+import {
+  evaluateDeletionGate,
+  isPausablePaidPlan,
   isSuspendableByTokenBalance,
   TOKEN_SUSPEND_THRESHOLD
 } from './suspend-policy';
@@ -101,7 +108,7 @@ export default function cmdAdmin() {
   admin
     .command('remove-exceeding-tenant-instances')
     .description(
-      'Suspend all instances for tenants below the token balance threshold (-200), on the Free plan and on self-service paid plans'
+      'Suspend all instances for tenants below the token balance threshold (-200). Free plan at once; self-service paid plans only after the 30-day deletion notice floor and a final warning'
     )
     .option('--apply', 'Actually suspend instances, otherwise just a dry run')
     .action(async (options, command) => {
@@ -113,14 +120,58 @@ export default function cmdAdmin() {
         const tenantsExceeding = tokenCounts.filter(
           (tenant) => tenant.remainingTokens < TOKEN_SUSPEND_THRESHOLD
         );
+        // Paid self-service workspaces are deleted only after the 30-day floor
+        // (first notice marker + final warning). The marker lives in
+        // money-manager. A failed read skips every paid workspace this run.
+        const paidBelow = tenantsExceeding.filter((t) =>
+          isPausablePaidPlan(tenantPlanMap[t.tenantId])
+        );
+        let markers: Record<string, DeletionNoticeMarker> | undefined;
+        let markersFailed = false;
+        if (paidBelow.length > 0) {
+          try {
+            markers = await getDeletionNoticeMap(environment);
+          } catch (err) {
+            markersFailed = true;
+            console.log(
+              `Failed to read deletion notice markers, skipping all paid workspaces this run: ${
+                (err as Error).message
+              }`
+            );
+          }
+        }
+        const now = new Date();
         let instancesSuspended = 0;
         let instancesFailed = 0;
         let instancesAlreadySuspended = 0;
         let tenantsFailed = 0;
+        let paidWaiting = 0;
+        let paidDue = 0;
         const tenantsExceedingCount = tenantsExceeding.length;
         for (const tenant of tenantsExceeding) {
           const plan = tenantPlanMap[tenant.tenantId];
           if (isSuspendableByTokenBalance(plan)) {
+            if (isPausablePaidPlan(plan)) {
+              if (!markers) continue;
+              const gate = evaluateDeletionGate(markers[tenant.tenantId], now);
+              if (!gate.due) {
+                paidWaiting++;
+                console.log(
+                  `Tenant ${tenant.tenantId} (${plan.planType}, ${
+                    tenant.remainingTokens
+                  } tokens) is waiting for the deletion floor: ${gate.reason}${
+                    gate.earliestDueAt
+                      ? `, earliest due ${gate.earliestDueAt.toISOString()}`
+                      : ''
+                  }`
+                );
+                continue;
+              }
+              paidDue++;
+              console.log(
+                `Tenant ${tenant.tenantId} (${plan.planType}) is due for deletion, the deletion floor has passed`
+              );
+            }
             try {
               const instancesToRemove = await getInstancesToRemove(
                 tenant.tenantId,
@@ -181,9 +232,9 @@ export default function cmdAdmin() {
         console.log(
           `${tenantsExceedingCount} / ${
             Object.keys(tenantPlanMap).length
-          } tenants below threshold, suspended ${instancesSuspended} instances, ${instancesFailed} instance failures, ${tenantsFailed} tenant failures, ${instancesAlreadySuspended} already suspended`
+          } tenants below threshold, suspended ${instancesSuspended} instances, ${instancesFailed} instance failures, ${tenantsFailed} tenant failures, ${instancesAlreadySuspended} already suspended, ${paidWaiting} paid waiting for the floor, ${paidDue} paid due`
         );
-        if (instancesFailed > 0 || tenantsFailed > 0) {
+        if (instancesFailed > 0 || tenantsFailed > 0 || markersFailed) {
           process.exitCode = 1;
         }
       } catch (err) {
