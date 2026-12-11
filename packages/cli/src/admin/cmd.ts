@@ -38,6 +38,9 @@ import {
 } from './money';
 import {
   evaluateDeletionGate,
+  evaluateFreeEverPaidGate,
+  FREE_EVER_PAID_GRACE_DAYS,
+  isFrozenFreeWorkspace,
   isPausablePaidPlan,
   isSuspendableByTokenBalance,
   TOKEN_SUSPEND_THRESHOLD
@@ -108,7 +111,7 @@ export default function cmdAdmin() {
   admin
     .command('remove-exceeding-tenant-instances')
     .description(
-      'Suspend all instances for tenants below the token balance threshold (-200). Free plan at once; self-service paid plans only after the 30-day deletion notice floor and a final warning'
+      'Suspend all instances for tenants below the token balance threshold (-200). Free plan at once, except ever-paid (frozen) Free workspaces, which wait for a recorded notice plus 14 days; self-service paid plans only after the 30-day deletion notice floor and a final warning'
     )
     .option('--apply', 'Actually suspend instances, otherwise just a dry run')
     .action(async (options, command) => {
@@ -123,8 +126,10 @@ export default function cmdAdmin() {
         // Paid self-service workspaces are deleted only after the 30-day floor
         // (first notice marker + final warning). The marker lives in
         // money-manager. A failed read skips every paid workspace this run.
-        const paidBelow = tenantsExceeding.filter((t) =>
-          isPausablePaidPlan(tenantPlanMap[t.tenantId])
+        const paidBelow = tenantsExceeding.filter(
+          (t) =>
+            isPausablePaidPlan(tenantPlanMap[t.tenantId]) ||
+            isFrozenFreeWorkspace(tenantPlanMap[t.tenantId], t)
         );
         let markers: Record<string, DeletionNoticeMarker> | undefined;
         let markersFailed = false;
@@ -147,11 +152,39 @@ export default function cmdAdmin() {
         let tenantsFailed = 0;
         let paidWaiting = 0;
         let paidDue = 0;
+        let freeEverPaidWaiting = 0;
+        let freeEverPaidDue = 0;
         const tenantsExceedingCount = tenantsExceeding.length;
         for (const tenant of tenantsExceeding) {
           const plan = tenantPlanMap[tenant.tenantId];
           if (isSuspendableByTokenBalance(plan)) {
-            if (isPausablePaidPlan(plan)) {
+            if (isFrozenFreeWorkspace(plan, tenant)) {
+              // Ever-paid FREE workspace (open frozen episode): never paused
+              // without a recorded notice and 14 days after it. A failed
+              // marker read skips it (fail closed).
+              if (!markers) continue;
+              const freeGate = evaluateFreeEverPaidGate(
+                markers[tenant.tenantId],
+                now
+              );
+              if (!freeGate.due) {
+                freeEverPaidWaiting++;
+                console.log(
+                  `Tenant ${tenant.tenantId} (FREE, frozen, ${
+                    tenant.remainingTokens
+                  } tokens) is not paused: ${freeGate.reason}${
+                    freeGate.earliestDueAt
+                      ? `, earliest due ${freeGate.earliestDueAt.toISOString()}`
+                      : ''
+                  }`
+                );
+                continue;
+              }
+              freeEverPaidDue++;
+              console.log(
+                `Tenant ${tenant.tenantId} (FREE, frozen) is due for pausing, the ${FREE_EVER_PAID_GRACE_DAYS}-day grace period has passed`
+              );
+            } else if (isPausablePaidPlan(plan)) {
               if (!markers) continue;
               const gate = evaluateDeletionGate(markers[tenant.tenantId], now);
               if (!gate.due) {
@@ -232,7 +265,7 @@ export default function cmdAdmin() {
         console.log(
           `${tenantsExceedingCount} / ${
             Object.keys(tenantPlanMap).length
-          } tenants below threshold, suspended ${instancesSuspended} instances, ${instancesFailed} instance failures, ${tenantsFailed} tenant failures, ${instancesAlreadySuspended} already suspended, ${paidWaiting} paid waiting for the floor, ${paidDue} paid due`
+          } tenants below threshold, suspended ${instancesSuspended} instances, ${instancesFailed} instance failures, ${tenantsFailed} tenant failures, ${instancesAlreadySuspended} already suspended, ${paidWaiting} paid waiting for the floor, ${paidDue} paid due, ${freeEverPaidWaiting} frozen FREE waiting for notice or grace period, ${freeEverPaidDue} frozen FREE due`
         );
         if (instancesFailed > 0 || tenantsFailed > 0 || markersFailed) {
           process.exitCode = 1;

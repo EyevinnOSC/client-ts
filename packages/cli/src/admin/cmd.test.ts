@@ -385,4 +385,78 @@ describe('remove-exceeding-tenant-instances', () => {
       expect(getDeletionNoticeMap).not.toHaveBeenCalled();
     });
   });
+
+  describe('ever-paid (frozen) FREE 14-day grace period', () => {
+    const FROZEN_AT = '2027-01-01T00:00:00.000Z';
+    const lines = () => logSpy.mock.calls.map((c) => String(c[0])).join('\n');
+    const frozenFree = () => {
+      (getTenantPlanMap as jest.Mock).mockResolvedValue({
+        t1: { planType: 'FREE' }
+      });
+      (getTenantTokenCounts as jest.Mock).mockResolvedValue([
+        { tenantId: 't1', remainingTokens: -500, frozenAt: FROZEN_AT }
+      ]);
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: NOW });
+      mockSuspend.mockResolvedValue(undefined);
+      frozenFree();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('is not paused when no notice marker exists', async () => {
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(lines()).toContain('no-notice');
+    });
+
+    it('is not paused inside the 14-day window', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(13)
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(lines()).toContain('within-grace-period');
+    });
+
+    it('is paused once 14 days have passed since the notice', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(14)
+      });
+      await run();
+      expect(mockSuspend).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not paused when the marker read fails, and exits non-zero', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockRejectedValue(new Error('boom'));
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('a never-paid FREE tenant (no open frozen episode) is still paused at once', async () => {
+      (getTenantTokenCounts as jest.Mock).mockResolvedValue([
+        { tenantId: 't1', remainingTokens: -500 }
+      ]);
+      await run();
+      expect(mockSuspend).toHaveBeenCalledTimes(1);
+      expect(getDeletionNoticeMap).not.toHaveBeenCalled();
+    });
+
+    it('a paid plan keeps the 30-day floor, unaffected by frozenAt or the 14-day rule', async () => {
+      (getTenantPlanMap as jest.Mock).mockResolvedValue({
+        t1: { planType: 'PERSONAL' }
+      });
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(20)
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(lines()).toContain('before-30-days');
+    });
+  });
 });

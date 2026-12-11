@@ -6,6 +6,13 @@ export type TenantTokenCount = {
   tokenCount: number;
   availableTokens: number;
   remainingTokens: number;
+  /**
+   * Present only while an open FREE frozen-balance episode exists (money-manager
+   * token freeze, ever-paid FREE workspaces). ISO 8601.
+   */
+  frozenTokens?: number;
+  frozenAt?: string;
+  frozenUntil?: string;
 };
 
 export type TenantPlan = {
