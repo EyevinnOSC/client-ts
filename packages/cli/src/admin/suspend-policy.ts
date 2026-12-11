@@ -1,4 +1,8 @@
-import type { DeletionNoticeMarker, TenantPlan } from './money';
+import type {
+  DeletionNoticeMarker,
+  TenantPlan,
+  TenantTokenCount
+} from './money';
 
 export const TOKEN_SUSPEND_THRESHOLD = -200;
 
@@ -113,6 +117,63 @@ export function evaluateDeletionGate(
   }
   if (now.getTime() > statedAt.getTime() + FINAL_WARNING_VALID_DAYS * DAY_MS) {
     return { due: false, reason: 'final-warning-expired' };
+  }
+  return { due: true };
+}
+
+/** Grace period for an ever-paid FREE workspace: pause no earlier than this long after the notice. */
+export const FREE_EVER_PAID_GRACE_DAYS = 14;
+
+/**
+ * An ever-paid FREE workspace as far as the sweep can tell: on the FREE plan
+ * with an open frozen-balance episode (`frozenAt` in GET /tokencount, set by
+ * the money-manager token freeze for ever-paid FREE workspaces). `everPaidAt`
+ * itself is not exposed by any API the CLI can call.
+ */
+export function isFrozenFreeWorkspace(
+  plan: TenantPlan | undefined,
+  tokenCount: Pick<TenantTokenCount, 'frozenAt'>
+): boolean {
+  return plan?.planType === FREE_PLAN && !!tokenCount.frozenAt;
+}
+
+export type FreeGraceGateReason =
+  | 'no-notice'
+  /** The marker is older than the freeze episode: a paid-era notice. */
+  | 'stale-notice'
+  | 'within-grace-period';
+
+export type FreeGraceGate =
+  | { due: true }
+  | {
+      due: false;
+      reason: FreeGraceGateReason;
+      earliestDueAt?: Date;
+    };
+
+/**
+ * Whether the sweep may pause an ever-paid FREE workspace (open freeze episode,
+ * `frozenAt`) now: only when a notice marker of this episode exists and is at
+ * least 14 days old. A marker older than `frozenAt` was written for a paid-plan
+ * notice before the downgrade, so it is not a FREE notice: skipped as
+ * `stale-notice`. The CLI never clears markers (the osaas-cron duty does); it
+ * only skips. Mirror of osaas-cron `evaluateFreePauseGate`. A missing or
+ * unparsable value (marker or frozenAt) fails closed.
+ */
+export function evaluateFreeEverPaidGate(
+  frozenAt: string,
+  marker: DeletionNoticeMarker | undefined,
+  now: Date
+): FreeGraceGate {
+  const noticeAt = parse(marker?.deletionNoticeSentAt);
+  const frozen = parse(frozenAt);
+  if (!noticeAt || !frozen) return { due: false, reason: 'no-notice' };
+  if (noticeAt.getTime() < frozen.getTime()) {
+    return { due: false, reason: 'stale-notice' };
+  }
+  const due = new Date(noticeAt.getTime() + FREE_EVER_PAID_GRACE_DAYS * DAY_MS);
+  if (now.getTime() < due.getTime()) {
+    return { due: false, reason: 'within-grace-period', earliestDueAt: due };
   }
   return { due: true };
 }
