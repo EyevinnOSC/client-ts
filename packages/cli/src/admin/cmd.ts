@@ -164,6 +164,7 @@ export default function cmdAdmin() {
               // marker read skips it (fail closed).
               if (!markers) continue;
               const freeGate = evaluateFreeEverPaidGate(
+                tenant.frozenAt as string,
                 markers[tenant.tenantId],
                 now
               );

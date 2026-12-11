@@ -137,7 +137,11 @@ export function isFrozenFreeWorkspace(
   return plan?.planType === FREE_PLAN && !!tokenCount.frozenAt;
 }
 
-export type FreeGraceGateReason = 'no-notice' | 'within-grace-period';
+export type FreeGraceGateReason =
+  | 'no-notice'
+  /** The marker is older than the freeze episode: a paid-era notice. */
+  | 'stale-notice'
+  | 'within-grace-period';
 
 export type FreeGraceGate =
   | { due: true }
@@ -148,16 +152,25 @@ export type FreeGraceGate =
     };
 
 /**
- * Whether the sweep may pause an ever-paid FREE workspace now: only when the
- * notice marker (`deletionNoticeSentAt`) exists, parses, and is at least 14
- * days old. A missing or unparsable value fails closed.
+ * Whether the sweep may pause an ever-paid FREE workspace (open freeze episode,
+ * `frozenAt`) now: only when a notice marker of this episode exists and is at
+ * least 14 days old. A marker older than `frozenAt` was written for a paid-plan
+ * notice before the downgrade, so it is not a FREE notice: skipped as
+ * `stale-notice`. The CLI never clears markers (the osaas-cron duty does); it
+ * only skips. Mirror of osaas-cron `evaluateFreePauseGate`. A missing or
+ * unparsable value (marker or frozenAt) fails closed.
  */
 export function evaluateFreeEverPaidGate(
+  frozenAt: string,
   marker: DeletionNoticeMarker | undefined,
   now: Date
 ): FreeGraceGate {
   const noticeAt = parse(marker?.deletionNoticeSentAt);
-  if (!noticeAt) return { due: false, reason: 'no-notice' };
+  const frozen = parse(frozenAt);
+  if (!noticeAt || !frozen) return { due: false, reason: 'no-notice' };
+  if (noticeAt.getTime() < frozen.getTime()) {
+    return { due: false, reason: 'stale-notice' };
+  }
   const due = new Date(noticeAt.getTime() + FREE_EVER_PAID_GRACE_DAYS * DAY_MS);
   if (now.getTime() < due.getTime()) {
     return { due: false, reason: 'within-grace-period', earliestDueAt: due };

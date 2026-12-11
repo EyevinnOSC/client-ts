@@ -431,6 +431,60 @@ describe('remove-exceeding-tenant-instances', () => {
       expect(mockSuspend).toHaveBeenCalledTimes(1);
     });
 
+    it('is not paused when the marker is older than frozenAt, even past 14 days (stale-notice)', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(40.5)
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(lines()).toContain('stale-notice');
+    });
+
+    it('is paused when the marker is newer than frozenAt and 14 days old', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(14)
+      });
+      await run();
+      expect(mockSuspend).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not paused on day 13 with a marker newer than frozenAt', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(13)
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(lines()).toContain('within-grace-period');
+    });
+
+    it('is not paused when the marker is unparsable', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: { tenantId: 't1', deletionNoticeSentAt: 'not-a-date' }
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+    });
+
+    it('is not paused when frozenAt is unparsable', async () => {
+      (getTenantTokenCounts as jest.Mock).mockResolvedValue([
+        { tenantId: 't1', remainingTokens: -500, frozenAt: 'garbage' }
+      ]);
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(20)
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+    });
+
+    it('never clears or writes the marker', async () => {
+      (getDeletionNoticeMap as jest.Mock).mockResolvedValue({
+        t1: marker(40.5)
+      });
+      await run();
+      expect(mockSuspend).not.toHaveBeenCalled();
+      expect(getDeletionNoticeMap).toHaveBeenCalledTimes(1);
+    });
+
     it('is not paused when the marker read fails, and exits non-zero', async () => {
       (getDeletionNoticeMap as jest.Mock).mockRejectedValue(new Error('boom'));
       await run();
