@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
 import { Command } from 'commander';
+import { OidcLoginError, loginWithOidc } from './login-oidc';
 
 const CLIENT_ID = 'cli';
 const TOKEN_DIR = join(os.homedir(), '.osc');
@@ -172,11 +173,49 @@ export function cmdLogin() {
   const loginCmd = new Command('login');
 
   loginCmd
-    .description('Login to Open Source Cloud using OAuth')
+    .description(
+      'Login to Open Source Cloud using OAuth, or with --oidc using the identity token of a CI job'
+    )
+    .option(
+      '--oidc',
+      'Keyless login for CI: exchange an OIDC identity token for a short-lived access token (needs a trust, see osc trust create). The access token is printed on stdout and nothing is saved unless --save is given.'
+    )
+    .option(
+      '--audience <audience>',
+      'With --oidc in GitHub Actions: audience to request (default: https://app.osaas.io, or the app host of --env)'
+    )
+    .option(
+      '--token-file <file|->',
+      'With --oidc: read the identity token from a file, or - for stdin (any CI provider)'
+    )
+    .option(
+      '--token-env <name>',
+      'With --oidc: read the identity token from this environment variable (any CI provider)'
+    )
+    .option(
+      '--save',
+      'With --oidc: also save the access token to ~/.osc like an interactive login'
+    )
     .action(async (options, command) => {
+      const globalOpts = command.optsWithGlobals();
+      const environment = globalOpts?.env || 'prod';
+      if (options.oidc) {
+        await oidcLogin(options, environment, !!globalOpts?.json);
+        return;
+      }
+      if (
+        options.audience ||
+        options.tokenFile ||
+        options.tokenEnv ||
+        options.save
+      ) {
+        console.error(
+          '--audience, --token-file, --token-env and --save need --oidc'
+        );
+        process.exitCode = 1;
+        return;
+      }
       try {
-        const globalOpts = command.optsWithGlobals();
-        const environment = globalOpts?.env || 'prod';
         const token = await login(environment);
         saveToken(token, environment);
         process.env.OSC_ACCESS_TOKEN = token;
@@ -187,4 +226,58 @@ export function cmdLogin() {
       }
     });
   return loginCmd;
+}
+
+async function oidcLogin(
+  options: {
+    audience?: string;
+    tokenFile?: string;
+    tokenEnv?: string;
+    save?: boolean;
+  },
+  environment: string,
+  json: boolean
+) {
+  try {
+    const result = await loginWithOidc({
+      environment,
+      audience: options.audience,
+      tokenFile: options.tokenFile,
+      tokenEnv: options.tokenEnv
+    });
+    if (options.save) {
+      saveToken(result.access_token, environment);
+    }
+    // The access token alone on stdout so TOKEN=$(osc login --oidc) captures
+    // only the value. It is never written anywhere else unless --save is given.
+    if (json) {
+      process.stdout.write(
+        JSON.stringify({
+          access_token: result.access_token,
+          token_type: result.token_type,
+          expires_in: result.expires_in
+        }) + '\n'
+      );
+    } else {
+      process.stdout.write(result.access_token + '\n');
+    }
+    console.error(
+      `Login successful. The access token is valid for ${
+        result.expires_in
+      } seconds${
+        options.save ? ' and was saved to ~/.osc' : ' and was not saved'
+      }.`
+    );
+  } catch (err) {
+    // OidcLoginError and the exchange errors hold no token (see login-oidc.ts).
+    const message = err instanceof Error ? err.message : String(err);
+    if (json) {
+      process.stderr.write(JSON.stringify({ error: message }) + '\n');
+    } else {
+      console.error(
+        err instanceof OidcLoginError ? message : `Login failed: ${message}`
+      );
+    }
+    process.exitCode = 1;
+  }
 }

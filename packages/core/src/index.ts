@@ -84,3 +84,24 @@ export {
   AuditEventsPage,
   AuditEventsOptions
 } from './accesstoken';
+export {
+  createOidcTrust,
+  listOidcTrusts,
+  getOidcTrust,
+  updateOidcTrust,
+  replaceOidcTrustPolicy,
+  deleteOidcTrust,
+  exchangeOidcToken,
+  authBaseUrl,
+  describeOidcExchangeError,
+  oidcTrustErrorFactory,
+  OidcExchangeError,
+  OidcTrust,
+  OidcTrustStatus,
+  OidcClaimCheckKey,
+  OidcTrustPage,
+  OidcTrustPatch,
+  OidcTokenExchangeResult,
+  CreateOidcTrustBody,
+  ListOidcTrustsOptions
+} from './oidctrust';
