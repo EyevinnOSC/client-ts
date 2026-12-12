@@ -15,7 +15,7 @@ npm install -g @osaas/cli
 
 ## Authentication
 
-You can authenticate with Open Source Cloud in two ways:
+You can authenticate with Open Source Cloud in three ways:
 
 ### Option 1: Login via browser (recommended)
 
@@ -41,6 +41,52 @@ Set the environment variable `OSC_ACCESS_TOKEN` with your personal access token.
 % export OSC_ACCESS_TOKEN=<personal-access-token>
 ```
 
+### Option 3: Keyless login in CI (OIDC)
+
+A CI job can log in with the identity token its CI provider issues to it, so no access token is stored in the CI system and none has to be rotated. A workspace Owner or Admin first creates a trust that says which identities may get a token and with which policy. A job that matches the trust exchanges its identity token for an access token that lives at most one hour (see [ADR-0075](https://github.com/Eyevinn/agent-team-osc-dev/blob/main/adr/0075-machine-to-machine-access-without-long-lived-bearer-tokens.md)).
+
+Create the trust once, with an access token of an Owner or Admin. The subject is the `sub` claim of the identity token; for GitHub Actions it is `repo:<owner>/<repo>:ref:refs/heads/<branch>` (or `...:environment:<name>` for a job with an environment). The policy is a template (`viewer`, `deployer`, `ci-publisher`, `agent-runner`, `mcp-readonly`) or a JSON file. The `full` template and any policy that grants `tokens:create` are refused for a trust.
+
+```
+% osc trust create --name encore-deploy-ci \
+  --description "CI deploy for encore-deploy" \
+  --issuer https://token.actions.githubusercontent.com \
+  --audience https://app.osaas.io \
+  --subject "repo:AcmeCorp/encore-deploy:ref:refs/heads/main" \
+  --template deployer
+```
+
+The issuer, audience, subject and claim checks of a trust cannot be changed afterwards; create a new trust instead. The trust itself holds no secret.
+
+In a GitHub Actions workflow the job needs `permissions: id-token: write`. `osc login --oidc` then requests the identity token from the runner (`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, with the audience `https://app.osaas.io`, or `https://app.<env>.osaas.io` with `--env`), exchanges it and prints the access token alone on stdout:
+
+```yaml
+permissions:
+  id-token: write
+  contents: read
+steps:
+  - name: Login to Open Source Cloud
+    run: |
+      TOKEN=$(npx --yes @osaas/cli login --oidc)
+      echo "::add-mask::$TOKEN"
+      echo "OSC_ACCESS_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+  - run: npx --yes @osaas/cli list <serviceId> # or your own deploy commands, with OSC_ACCESS_TOKEN set
+```
+
+If the audience of the trust is not the default, pass the same value with `--audience`. For a CI provider other than GitHub Actions, give the identity token the provider issued with `--token-file <file|->` or `--token-env <NAME>` (the audience is then whatever the provider put in the token and must equal the audience of the trust).
+
+The access token is not saved unless you add `--save`. The identity token and the access token are never written to logs or error messages by the CLI; mask the access token in your CI system as in the example. A refused exchange answers `invalid_grant` for every reason (no trust for the issuer, wrong audience, no matching subject, expired or replayed identity token, several matching trusts): check the trust's issuer, audience and subject against the claims of the token. Other errors: `rate_limit_exceeded` (retry after the time given), `access_denied` (the workspace is suspended), `temporarily_unavailable` (retry).
+
+Manage the trusts of the workspace:
+
+```
+% osc trust list
+% osc trust get <id>
+% osc trust update <id> --status disabled        # also revokes the tokens it minted
+% osc trust update <id> --template viewer --expected-version 2
+% osc trust delete <id> --yes                    # also revokes the tokens it minted
+```
+
 ### Auto-prompt
 
 If neither a saved token nor `OSC_ACCESS_TOKEN` is found when running a command, the CLI will prompt you to login interactively.
@@ -57,7 +103,8 @@ Options:
   -h, --help                                       display help for command
 
 Commands:
-  login                                            Login to Open Source Cloud using OAuth
+  login [options]                                  Login to Open Source Cloud using OAuth, or with --oidc using the identity token of a CI job
+  trust                                            Manage OIDC trusts for keyless login in CI
   admin                                            Administrative commands for OSC super admins
   list <serviceId>                                 List all my service instances
   create [options] <serviceId> <name>              Create a service instance

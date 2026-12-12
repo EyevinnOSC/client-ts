@@ -17,6 +17,7 @@ import { cmdWeb } from './web/cmd';
 import { cmdLogin } from './login';
 import { cmdMyapp } from './myapp/cmd';
 import { cmdToken } from './token/cmd';
+import { cmdTrust } from './trust/cmd';
 import { ensureToken } from './user/util';
 
 const cli = new Command();
@@ -74,4 +75,5 @@ cli.addCommand(cmdVod());
 cli.addCommand(cmdWeb());
 cli.addCommand(cmdMyapp());
 cli.addCommand(cmdToken());
+cli.addCommand(cmdTrust());
 cli.parse(process.argv);
