@@ -1,8 +1,8 @@
 ## Open Source Cloud Client Libraries for Javascript
 
-Javascript client libraries for [Open Source Cloud](https://www.osaas.io). The Javascript client libraries for [Open Source Cloud API](https://api.osaas.io) are implemented in Typescript, for server-side use with Node and is [open source](https://github.com/Eyevinn/osaas-client-ts).
+Javascript client libraries for [Open Source Cloud](https://www.liivo.ai/). The Javascript client libraries for [Open Source Cloud API](https://api.osaas.io) are implemented in Typescript, for server-side use with Node and is [open source](https://github.com/Eyevinn/osaas-client-ts).
 
-- [Signup for Open Source Cloud](https://app.osaas.io)
+- [Signup for Open Source Cloud](https://cloud.liivo.ai/)
 - [Open Source Cloud Documentation](https://docs.osaas.io)
 - [Source code](https://github.com/Eyevinn/osaas-client-ts)
 
