@@ -29,7 +29,12 @@ async function getInstanceLink(
   name: string,
   linkRel: string
 ) {
-  const instance = await getInstance(context, serviceId, name, token);
+  // Not getInstance: a failed read must not be reported as "not found"
+  const instance = await readInstance(
+    await getService(context, serviceId),
+    name,
+    token
+  );
   if (!instance) {
     throw new Error(`Instance ${name} of service ${serviceId} not found`);
   }
@@ -166,6 +171,32 @@ export async function removeInstance(
 }
 
 /**
+ * Read an instance. Returns undefined only when the platform answers 404, any
+ * other failure is thrown.
+ */
+async function readInstance(service: Service, name: string, token: string) {
+  const instanceUrl = new URL(service.apiUrl + '/' + name);
+
+  try {
+    return await createFetch<any>(instanceUrl, {
+      method: 'GET',
+      headers: {
+        'x-jwt': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      }
+    });
+  } catch (err) {
+    Log().debug(err);
+    if (err instanceof FetchError && err.httpCode === 401) {
+      throw new UnauthorizedError();
+    } else if (err instanceof FetchError && err.httpCode === 404) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+/**
  * Retrieve an instance of a service in Open Source Cloud
  * @memberof module:@osaas/client-core
  * @param {Context} context - Open Source Cloud configuration context
@@ -181,26 +212,13 @@ export async function getInstance(
   token: string
 ) {
   const service = await getService(context, serviceId);
-  const instanceUrl = new URL(service.apiUrl + '/' + name);
-
   try {
-    const instance = await createFetch<any>(instanceUrl, {
-      method: 'GET',
-      headers: {
-        'x-jwt': `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      }
-    });
-    return instance;
+    return await readInstance(service, name, token);
   } catch (err) {
-    Log().debug(err);
-    if (err instanceof FetchError && err.httpCode === 401) {
-      throw new UnauthorizedError();
-    } else if (err instanceof FetchError && err.httpCode === 404) {
-      return undefined;
-    }
+    // getInstance has always returned undefined when the read fails
+    if (err instanceof UnauthorizedError) throw err;
+    return undefined;
   }
-  return undefined;
 }
 
 /**
