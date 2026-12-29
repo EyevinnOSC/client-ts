@@ -17,8 +17,8 @@ export class InvalidName extends Error {
 }
 
 export class InstanceReadyTimeoutError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = 'InstanceReadyTimeoutError';
   }
 }
