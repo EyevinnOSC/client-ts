@@ -59,9 +59,9 @@ export const DatabaseTypeToProtocol: Record<DatabaseType, string> = {
  * of a database, as opposed to its public ingress URL.
  *
  * This only needs an entry for database types whose `DatabaseTypeToProtocol`
- * value is not valid for the raw container port. CouchDB's public URL is
- * HTTPS (TLS terminated at the ingress on port 443), but its internal
- * container port (5984) speaks plaintext HTTP - there is no in-cluster TLS
+ * value is not valid for the cluster-local port. CouchDB's public URL is
+ * HTTPS (TLS terminated at the ingress on port 443), but the in-cluster
+ * service port speaks plaintext HTTP - there is no in-cluster TLS
  * termination on that port. Other database types use non-HTTP schemes
  * (postgres://, mysql://, redis://, clickhouse://) for both paths and are
  * unaffected.
@@ -69,6 +69,13 @@ export const DatabaseTypeToProtocol: Record<DatabaseType, string> = {
 const DatabaseTypeToInternalProtocol: Partial<Record<DatabaseType, string>> = {
   couchdb: 'http'
 };
+
+/**
+ * CouchDB is served on the main HTTP port of the in-cluster service. The
+ * `ports` list from the internal endpoint only contains extra ports and never
+ * the main HTTP port, so it cannot be looked up there.
+ */
+const COUCHDB_INTERNAL_HTTP_PORT = 8080;
 
 export interface DatabaseOpts {
   username?: string;
@@ -274,15 +281,8 @@ export async function setupDatabase(
           name,
           token
         );
-        const port = endpointInfo.ports.find(
-          (p) => p.port === DatabaseTypeToPort['couchdb']
-        );
-        if (port) {
-          return `${DatabaseTypeToInternalProtocol['couchdb']}://admin:${
-            (instance as any).AdminPassword
-          }@${endpointInfo.serviceDns}:${port.port}`;
-        }
-        throw new Error('Failed to get internal connection URL for couchdb');
+        const password = encodeURIComponent((instance as any).AdminPassword);
+        return `${DatabaseTypeToInternalProtocol['couchdb']}://admin:${password}@${endpointInfo.serviceDns}:${COUCHDB_INTERNAL_HTTP_PORT}`;
       }
       const url = new URL(instance.url);
       url.password = (instance as any).AdminPassword;

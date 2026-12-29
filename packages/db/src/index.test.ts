@@ -30,24 +30,25 @@ describe('setupDatabase couchdb', () => {
     (getApacheCouchdbInstance as jest.Mock).mockResolvedValue({
       name: 'myinstance',
       url: 'https://myinstance.apache-couchdb.auto.dev.osaas.io',
-      AdminPassword: 'secret'
+      AdminPassword: 'se/cr#et'
     });
     (getInternalEndpoint as jest.Mock).mockResolvedValue({
       serviceDns: 'myinstance.apache-couchdb.svc.cluster.local',
-      ports: [{ name: 'couchdb', port: 5984, protocol: 'TCP' }],
+      ports: [],
       publicAccess: false
     });
 
     const ctx = new Context();
     const url = await setupDatabase(ctx, 'couchdb', 'myinstance', {
-      rootPassword: 'secret',
+      rootPassword: 'se/cr#et',
       publicAccess: false
     });
 
     expect(url).toMatch(/^http:\/\//);
     expect(url).toBe(
-      'http://admin:secret@myinstance.apache-couchdb.svc.cluster.local:5984'
+      'http://admin:se%2Fcr%23et@myinstance.apache-couchdb.svc.cluster.local:8080'
     );
+    expect(decodeURIComponent(new URL(url).password)).toBe('se/cr#et');
   });
 
   it('returns an https:// URL for a public instance', async () => {
