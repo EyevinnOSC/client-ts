@@ -1,9 +1,5 @@
 import { readFileSync } from 'fs';
-import {
-  OidcTokenExchangeResult,
-  authBaseUrl,
-  exchangeOidcToken
-} from '@osaas/client-core';
+import { OidcTokenExchangeResult, exchangeOidcToken } from '@osaas/client-core';
 
 /**
  * Keyless login for CI (ADR-0075): read the identity token the CI provider
@@ -16,8 +12,10 @@ import {
 
 export interface OidcLoginOptions {
   environment: string;
-  /** Audience to request from GitHub Actions. Defaults to the app host. */
+  /** Audience to request from GitHub Actions. Takes this or `workspace`. */
   audience?: string;
+  /** Workspace whose audience to request from GitHub Actions */
+  workspace?: string;
   /** Read the identity token from this file, or `-` for stdin */
   tokenFile?: string;
   /** Read the identity token from this environment variable */
@@ -40,9 +38,12 @@ export function redact(text: string, secrets: string[]): string {
     .reduce((out, secret) => out.split(secret).join('[redacted]'), text);
 }
 
-/** The audience GitHub Actions is asked for: the origin of the osaas-auth host. */
-export function defaultAudience(environment: string): string {
-  return authBaseUrl(environment);
+/**
+ * The audience a trust of the workspace requires. It is the same literal in
+ * every environment, so it does not follow `--env`.
+ */
+export function workspaceAudience(workspaceId: string): string {
+  return `https://app.osaas.io/workspaces/${workspaceId}`;
 }
 
 function readSecret(source: string): string {
@@ -57,9 +58,10 @@ function readSecret(source: string): string {
  * parameter; the answer is `{ "value": "<jwt>" }`
  * (https://docs.github.com/en/actions/reference/security/oidc and
  * https://github.com/actions/toolkit/blob/main/packages/core/src/oidc-utils.ts).
+ * There is no default audience: without one, nothing is requested.
  */
 export async function requestGitHubIdentityToken(
-  audience: string,
+  audience: string | undefined,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<string> {
   const requestUrl = env.ACTIONS_ID_TOKEN_REQUEST_URL;
@@ -67,6 +69,11 @@ export async function requestGitHubIdentityToken(
   if (!requestUrl || !requestToken) {
     throw new OidcLoginError(
       'No identity token source found. In GitHub Actions, give the job "permissions: id-token: write" so the runner sets ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN. Elsewhere, use --token-file or --token-env.'
+    );
+  }
+  if (!audience) {
+    throw new OidcLoginError(
+      'No audience to request. Give --workspace <id> with the id of the workspace that holds the trust, or --audience <audience> with the audience of the trust.'
     );
   }
   let url: URL;
@@ -124,6 +131,9 @@ export async function readIdentityToken(
       'Give at most one of --token-file and --token-env'
     );
   }
+  if (opts.audience !== undefined && opts.workspace !== undefined) {
+    throw new OidcLoginError('Give at most one of --audience and --workspace');
+  }
   if (opts.tokenFile) {
     let token: string;
     try {
@@ -147,7 +157,9 @@ export async function readIdentityToken(
     }
     return { token, source: 'env' };
   }
-  const audience = opts.audience ?? defaultAudience(opts.environment);
+  const audience =
+    opts.audience ??
+    (opts.workspace ? workspaceAudience(opts.workspace) : undefined);
   return {
     token: await requestGitHubIdentityToken(audience, env),
     source: 'github-actions'
