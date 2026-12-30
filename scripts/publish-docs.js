@@ -48,14 +48,31 @@ function renameUnsupportedFiles() {
   }
 }
 
+// Connections to the API and the storage are now and then reset.
+async function withRetry(action, attempts = 5) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await action();
+    } catch (err) {
+      if (attempt >= attempts) {
+        throw err;
+      }
+      console.log(`${err.message}, retrying (${attempt}/${attempts - 1})`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+    }
+  }
+}
+
 async function findOrCreatePage(ctx) {
   const url = new URL(
     '/mypages',
     `https://deploy.svc.${ctx.getEnvironment()}.osaas.io`
   );
-  const pages = await createFetch(url, {
-    headers: { 'x-pat-jwt': `Bearer ${ctx.getPersonalAccessToken()}` }
-  });
+  const pages = await withRetry(() =>
+    createFetch(url, {
+      headers: { 'x-pat-jwt': `Bearer ${ctx.getPersonalAccessToken()}` }
+    })
+  );
   return (
     pages.find((page) => page.name === PAGE_NAME) ||
     (await createMyPage(PAGE_NAME, ctx))
@@ -81,16 +98,22 @@ async function main() {
 
   for (let i = 0; i < files.length; i += MAX_UPLOAD_FILES_PER_REQUEST) {
     const batch = files.slice(i, i + MAX_UPLOAD_FILES_PER_REQUEST);
-    const { uploads } = await getPageUploadUrls(page.id, batch, ctx);
+    const { uploads } = await withRetry(() =>
+      getPageUploadUrls(page.id, batch, ctx)
+    );
     for (const target of uploads) {
-      await uploadFileToPresignedTarget(join(DOCS_DIR, target.path), target);
+      await withRetry(() =>
+        uploadFileToPresignedTarget(join(DOCS_DIR, target.path), target)
+      );
     }
   }
 
-  const published = await finalizeMyPagePublish(
-    page.id,
-    files.map((file) => file.path),
-    ctx
+  const published = await withRetry(() =>
+    finalizeMyPagePublish(
+      page.id,
+      files.map((file) => file.path),
+      ctx
+    )
   );
   console.log(`Published ${files.length} files to ${published.url}`);
 }
