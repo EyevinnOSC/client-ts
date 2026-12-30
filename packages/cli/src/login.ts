@@ -182,7 +182,11 @@ export function cmdLogin() {
     )
     .option(
       '--audience <audience>',
-      'With --oidc in GitHub Actions: audience to request (default: https://app.osaas.io, or the app host of --env)'
+      'With --oidc in GitHub Actions: audience to request. Give this or --workspace.'
+    )
+    .option(
+      '--workspace <id>',
+      'With --oidc in GitHub Actions: request the audience of this workspace, https://app.osaas.io/workspaces/<id>. Give this or --audience.'
     )
     .option(
       '--token-file <file|->',
@@ -205,12 +209,13 @@ export function cmdLogin() {
       }
       if (
         options.audience ||
+        options.workspace ||
         options.tokenFile ||
         options.tokenEnv ||
         options.save
       ) {
         console.error(
-          '--audience, --token-file, --token-env and --save need --oidc'
+          '--audience, --workspace, --token-file, --token-env and --save need --oidc'
         );
         process.exitCode = 1;
         return;
@@ -231,6 +236,7 @@ export function cmdLogin() {
 async function oidcLogin(
   options: {
     audience?: string;
+    workspace?: string;
     tokenFile?: string;
     tokenEnv?: string;
     save?: boolean;
@@ -242,6 +248,7 @@ async function oidcLogin(
     const result = await loginWithOidc({
       environment,
       audience: options.audience,
+      workspace: options.workspace,
       tokenFile: options.tokenFile,
       tokenEnv: options.tokenEnv
     });

@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { Command } from 'commander';
 import { cmdLogin } from './login';
-import { loginWithOidc, redact, defaultAudience } from './login-oidc';
+import { loginWithOidc, redact, workspaceAudience } from './login-oidc';
 
 jest.mock('fs', () => {
   const actual = jest.requireActual('fs');
@@ -114,7 +114,7 @@ describe('osc login --oidc', () => {
 
     it('requests the identity token, exchanges it and prints only the access token', async () => {
       servers({});
-      await run('login', '--oidc');
+      await run('login', '--oidc', '--workspace', 'ws1');
       expect(process.exitCode).toBeUndefined();
 
       // Request 1: GitHub, a GET with the bearer request token and the audience.
@@ -123,7 +123,9 @@ describe('osc login --oidc', () => {
         'https://pipelines.actions.githubusercontent.com/abc/_apis/distributedtask/hubs/Actions/plans/1/jobs/2/idtoken'
       );
       expect(gh.searchParams.get('api-version')).toBe('2.0');
-      expect(gh.searchParams.get('audience')).toBe('https://app.osaas.io');
+      expect(gh.searchParams.get('audience')).toBe(
+        'https://app.osaas.io/workspaces/ws1'
+      );
       expect(calls[0].init.method).toBe('GET');
       expect(
         (calls[0].init.headers as Record<string, string>).Authorization
@@ -157,17 +159,35 @@ describe('osc login --oidc', () => {
       expect(calls[1].url).toBe('https://app.dev.osaas.io/api/connect/token');
     });
 
-    it('the default audience of dev is the dev app host', async () => {
+    it('the workspace audience is the same literal with --env dev', async () => {
       servers({});
-      await run('--env', 'dev', 'login', '--oidc');
+      await run('--env', 'dev', 'login', '--oidc', '--workspace', 'ws1');
       expect(new URL(calls[0].url).searchParams.get('audience')).toBe(
-        'https://app.dev.osaas.io'
+        'https://app.osaas.io/workspaces/ws1'
       );
+      expect(calls[1].url).toBe('https://app.dev.osaas.io/api/connect/token');
+    });
+
+    it('without --workspace or --audience names both and requests nothing', async () => {
+      servers({});
+      await run('login', '--oidc');
+      expect(process.exitCode).toBe(1);
+      expect(stderr.join('')).toContain('--workspace <id>');
+      expect(stderr.join('')).toContain('--audience <audience>');
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('--audience together with --workspace is refused', async () => {
+      servers({});
+      await run('login', '--oidc', '--audience', 'a', '--workspace', 'ws1');
+      expect(process.exitCode).toBe(1);
+      expect(stderr.join('')).toContain('at most one of');
+      expect(mockFetch).not.toHaveBeenCalled();
     });
 
     it('--save writes the access token to the token file', async () => {
       servers({});
-      await run('login', '--oidc', '--save');
+      await run('login', '--oidc', '--save', '--workspace', 'ws1');
       expect(nodeFs.writeFileSync).toHaveBeenCalledWith(
         expect.stringMatching(/\.osc[\\/]token$/),
         ACCESS_TOKEN,
@@ -179,7 +199,7 @@ describe('osc login --oidc', () => {
 
     it('--json prints the access token fields as one JSON line', async () => {
       servers({});
-      await run('--json', 'login', '--oidc');
+      await run('--json', 'login', '--oidc', '--workspace', 'ws1');
       expect(JSON.parse(stdout.join(''))).toEqual({
         access_token: ACCESS_TOKEN,
         token_type: 'Bearer',
@@ -199,7 +219,7 @@ describe('osc login --oidc', () => {
 
     it('explains a GitHub answer without a token and leaks nothing', async () => {
       servers({ github: () => json(200, { nope: true }) });
-      await run('login', '--oidc');
+      await run('login', '--oidc', '--workspace', 'ws1');
       expect(process.exitCode).toBe(1);
       expect(stderr.join('')).toContain('answered without an identity token');
       expect(stdout).toEqual([]);
@@ -208,7 +228,7 @@ describe('osc login --oidc', () => {
 
     it('explains a GitHub HTTP error', async () => {
       servers({ github: () => new Response('denied', { status: 403 }) });
-      await run('login', '--oidc');
+      await run('login', '--oidc', '--workspace', 'ws1');
       expect(process.exitCode).toBe(1);
       expect(stderr.join('')).toContain('answered HTTP 403');
       expect(calls).toHaveLength(1);
@@ -216,7 +236,7 @@ describe('osc login --oidc', () => {
 
     it('redacts the request token from a network error', async () => {
       mockFetch.mockRejectedValue(new TypeError(`boom ${REQUEST_TOKEN}`));
-      await run('login', '--oidc');
+      await run('login', '--oidc', '--workspace', 'ws1');
       expect(process.exitCode).toBe(1);
       expect(stderr.join('')).toContain('Could not reach the GitHub Actions');
       expect(everything()).not.toContain(REQUEST_TOKEN);
@@ -226,7 +246,7 @@ describe('osc login --oidc', () => {
       process.env.ACTIONS_ID_TOKEN_REQUEST_URL =
         'http://runner.local/idtoken?x=1';
       servers({});
-      await run('login', '--oidc');
+      await run('login', '--oidc', '--workspace', 'ws1');
       expect(process.exitCode).toBe(1);
       expect(stderr.join('')).toContain('must be an https URL');
       expect(mockFetch).not.toHaveBeenCalled();
@@ -363,6 +383,13 @@ describe('osc login --oidc', () => {
     expect(stderr.join('')).toContain('need --oidc');
     expect(mockFetch).not.toHaveBeenCalled();
   });
+
+  it('--workspace without --oidc is refused with no request', async () => {
+    await run('login', '--workspace', 'ws1');
+    expect(process.exitCode).toBe(1);
+    expect(stderr.join('')).toContain('need --oidc');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('login-oidc helpers', () => {
@@ -372,9 +399,10 @@ describe('login-oidc helpers', () => {
     );
   });
 
-  it('defaultAudience is the app host of the environment', () => {
-    expect(defaultAudience('prod')).toBe('https://app.osaas.io');
-    expect(defaultAudience('dev')).toBe('https://app.dev.osaas.io');
+  it('workspaceAudience is the audience of a trust of the workspace', () => {
+    expect(workspaceAudience('ws1')).toBe(
+      'https://app.osaas.io/workspaces/ws1'
+    );
   });
 
   it('loginWithOidc returns the exchange result', async () => {

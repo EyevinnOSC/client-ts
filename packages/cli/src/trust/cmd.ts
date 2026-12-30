@@ -140,7 +140,7 @@ export function cmdTrust() {
     )
     .option(
       '--audience <aud>',
-      'Audience the identity token must carry, for example https://app.osaas.io'
+      'Audience the identity token must carry: https://app.osaas.io/workspaces/<id> with the id of your own workspace (the same in every --env)'
     )
     .option(
       '--subject <sub>',
