@@ -17,13 +17,7 @@ jobs:
           npm install
           npm run build
           npm run build:doc
-      - name: Deploy docs to S3 bucket
-        uses: jakejarvis/s3-sync-action@v0.5.1
-        with:
-          args: --follow-symlinks --delete
+      - name: Publish docs to My Page
+        run: npm run publish:doc
         env:
-          AWS_S3_BUCKET: 'origin-osaas-client-jsdocs'
-          AWS_ACCESS_KEY_ID: ${{ secrets.S3_AWS_ACCESS_KEY_ID  }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: 'eu-north-1'
-          SOURCE_DIR: 'docs/'
+          OSC_ACCESS_TOKEN: ${{ secrets.OSC_ACCESS_TOKEN }}

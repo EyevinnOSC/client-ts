@@ -27,6 +27,7 @@
     "pretty": "lerna run pretty",
     "typecheck": "lerna run typecheck",
     "build:doc": "jsdoc -c jsdoc.json",
+    "publish:doc": "node scripts/publish-docs.js",
     "lerna:version": "lerna run test && lerna version --conventional-commits --no-changelog",
     "publish": "lerna run build && lerna publish from-package --yes --ignore-scripts --no-verify-access"
   },
