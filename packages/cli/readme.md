@@ -56,11 +56,11 @@ Create the trust once, with an access token of an Owner or Admin. The subject is
   --template deployer
 ```
 
-The audience is the one of the workspace that holds the trust, `https://app.osaas.io/workspaces/<workspaceId>`, in every environment (also with `--env`). The service refuses any other value and names the required one in the error.
+The audience of a trust must be `https://app.osaas.io/workspaces/<workspaceId>`, in every environment (also with `--env`). `<workspaceId>` is the id of the workspace that holds the trust, shown in the console URL as the first part of the path. A wrong audience is refused when the trust is created, and the error names the required one. The exchange itself answers `invalid_grant` for every reason.
 
 The issuer, audience, subject and claim checks of a trust cannot be changed afterwards; create a new trust instead. The trust itself holds no secret.
 
-In a GitHub Actions workflow the job needs `permissions: id-token: write`. `osc login --oidc --workspace <workspaceId>` then requests the identity token from the runner (`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`) with the audience of that workspace, exchanges it and prints the access token alone on stdout:
+In a GitHub Actions workflow the job needs `permissions: id-token: write`. `osc login --oidc --workspace <workspaceId>` then requests the identity token from the runner (`ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`) with the audience of that workspace, exchanges the identity token for an access token and prints the access token alone on stdout:
 
 ```yaml
 permissions:
@@ -75,7 +75,9 @@ steps:
   - run: npx --yes @osaas/cli list <serviceId> # or your own deploy commands, with OSC_ACCESS_TOKEN set
 ```
 
-In GitHub Actions give `--workspace <workspaceId>`, or `--audience <audience>` with the full audience of the trust; there is no default and giving both is an error. For a CI provider other than GitHub Actions, give the identity token the provider issued with `--token-file <file|->` or `--token-env <NAME>` (`--workspace` and `--audience` have no effect then: the audience is whatever the provider put in the token and must equal the audience of the trust, so configure the provider to issue it).
+In GitHub Actions give `--workspace <workspaceId>`, or `--audience <audience>` with the full audience of the trust; there is no default and giving both is an error.
+
+For a CI provider other than GitHub Actions, give the identity token the provider issued with `--token-file <file|->` or `--token-env <NAME>`. `--workspace` and `--audience` have no effect then. Configure the provider to issue an identity token whose `aud` claim is `https://app.osaas.io/workspaces/<workspaceId>`.
 
 The access token is not saved unless you add `--save`. The identity token and the access token are never written to logs or error messages by the CLI; mask the access token in your CI system as in the example. A refused exchange answers `invalid_grant` for every reason (no trust for the issuer, wrong audience, no matching subject, expired or replayed identity token, several matching trusts): check the trust's issuer, audience and subject against the claims of the token. Other errors: `rate_limit_exceeded` (retry after the time given), `access_denied` (the workspace is suspended), `temporarily_unavailable` (retry).
 

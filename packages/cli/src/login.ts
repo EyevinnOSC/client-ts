@@ -186,7 +186,7 @@ export function cmdLogin() {
     )
     .option(
       '--workspace <id>',
-      'With --oidc in GitHub Actions: request the audience of this workspace, https://app.osaas.io/workspaces/<id>. Give this or --audience.'
+      'With --oidc in GitHub Actions: request the audience of this workspace, https://app.osaas.io/workspaces/<id>. The id is shown in the console URL. Give this or --audience.'
     )
     .option(
       '--token-file <file|->',
