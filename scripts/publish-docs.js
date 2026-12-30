@@ -97,5 +97,8 @@ async function main() {
 
 main().catch((err) => {
   console.error(err.message);
+  if (err.cause) {
+    console.error(`Cause: ${err.cause.code} ${err.cause.message}`);
+  }
   process.exit(1);
 });
