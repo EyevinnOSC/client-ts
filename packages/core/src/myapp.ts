@@ -8,6 +8,11 @@ export type MyApp = {
   gitHubUrl: string;
   url: string;
   appDns?: string;
+  /**
+   * Set when the app gets no managed address because its name is too long.
+   * `appDns` is still sent then, but that address is never created.
+   */
+  appDnsUnavailable?: { reason: 'name_too_long'; maxNameLength?: number };
   tenantId: string;
   buildStatus?: 'building' | 'running' | 'failed' | 'unknown';
 };
