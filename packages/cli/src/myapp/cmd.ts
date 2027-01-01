@@ -8,9 +8,13 @@ import {
 } from '@osaas/client-core';
 import { confirm } from '../user/util';
 
+const NO_MANAGED_ADDRESS =
+  'No managed address because the app name is too long.';
+
 async function waitForAppReady(
   ctx: Context,
   appId: string,
+  noManagedAddress: boolean,
   timeoutMs = 5 * 60 * 1000,
   intervalMs = 5000
 ): Promise<void> {
@@ -24,7 +28,7 @@ async function waitForAppReady(
       process.stdout.write('\n');
       console.log(`App is ready.`);
       if (app.url) console.log(`URL:    ${app.url}`);
-      if (app.appDns) console.log(`DNS:    ${app.appDns}`);
+      if (app.appDns && !noManagedAddress) console.log(`DNS:    ${app.appDns}`);
       return;
     }
     if (app.buildStatus === 'failed') {
@@ -82,11 +86,13 @@ export function cmdMyapp() {
           configService: options.configService
         });
         console.log(`App ${app.name} creation started...`);
+        const noManagedAddress = !!app.appDnsUnavailable;
+        if (noManagedAddress) console.log(NO_MANAGED_ADDRESS);
         if (!options.wait) {
           console.log(`Build status: ${app.buildStatus ?? 'unknown'}`);
           return;
         }
-        await waitForAppReady(ctx, app.id);
+        await waitForAppReady(ctx, app.id, noManagedAddress);
       } catch (err) {
         console.log((err as Error).message);
       }
@@ -102,6 +108,13 @@ export function cmdMyapp() {
         const environment = globalOpts?.env || 'prod';
         const ctx = new Context({ environment });
         const app = await getMyApp(ctx, appId);
+        if (app.appDnsUnavailable) {
+          // appDns is never created. The note goes to stderr so that stdout
+          // stays valid JSON.
+          console.log(JSON.stringify({ ...app, appDns: undefined }, null, 2));
+          console.error(NO_MANAGED_ADDRESS);
+          return;
+        }
         console.log(JSON.stringify(app, null, 2));
       } catch (err) {
         console.log((err as Error).message);
